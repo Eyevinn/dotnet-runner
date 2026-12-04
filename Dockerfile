@@ -18,7 +18,7 @@ COPY scripts/loading-server.js scripts/loading-page.html scripts/error-page.html
 # the npm registry, which a container start would otherwise hit with a cold
 # cache every time.
 ENV OSAAS_CLI_VERSION=4.35.0
-RUN npm install --global --omit=dev --no-audit --no-fund "@osaas/cli@${OSAAS_CLI_VERSION}" \
+RUN npm install --global --prefix /usr/local --omit=dev --no-audit --no-fund "@osaas/cli@${OSAAS_CLI_VERSION}" \
  && test -x /usr/local/bin/osc
 WORKDIR /runner
 COPY scripts/docker-entrypoint.sh ./

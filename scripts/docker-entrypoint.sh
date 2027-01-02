@@ -139,6 +139,7 @@ fi
 # fresh PAT too (config_access_token itself stays unexported). On every
 # failure path the app keeps the original OSC_ACCESS_TOKEN.
 config_access_token=""
+runner_refusal_cause=""
 if [[ -n "${OSC_ACCESS_TOKEN:-}" && -n "${OSC_ENV:-}" ]]; then
   refresh_http=""
   refresh_json=""
@@ -178,7 +179,26 @@ if [[ -n "${OSC_ACCESS_TOKEN:-}" && -n "${OSC_ENV:-}" ]]; then
     refresh_code=$(printf '%s' "$refresh_json" | jq -r '.code // empty' 2>/dev/null) || refresh_code=""
     case "$refresh_code" in
       refresh_token_expired|refresh_token_revoked)
-        echo "[CONFIG] WARNING: runner refresh token is $refresh_code" >&2
+        runner_refusal_cause=$(printf '%s' "$refresh_json" | jq -r '.cause // empty' 2>/dev/null) || runner_refusal_cause=""
+        if [ "$runner_refusal_cause" != "invalid" ]; then
+          echo "[CONFIG] WARNING: runner refresh token is $refresh_code" >&2
+        fi
+        case "$refresh_code" in
+          refresh_token_expired|refresh_token_revoked)
+            if [ "$refresh_code" = "refresh_token_revoked" ]; then
+              echo "[CONFIG] ERROR: runner credential refused: it has been revoked." >&2
+            elif [ "$runner_refusal_cause" = "expired" ]; then
+              echo "[CONFIG] ERROR: runner credential refused: it has expired." >&2
+            elif [ "$runner_refusal_cause" = "invalid" ]; then
+              echo "[CONFIG] ERROR: runner credential refused: it failed verification." >&2
+            else
+              echo "[CONFIG] ERROR: runner credential refused." >&2
+            fi
+            if [ -n "${CONFIG_SVC:-}" ]; then
+              echo "[CONFIG] Action required: bind the same parameter store '$CONFIG_SVC' again with the 'update-my-app-config' MCP tool or PATCH /myapps/{appId}/config. A fine-grained access token cannot do this." >&2
+            fi
+            ;;
+        esac
         refresh_skip_export=1
         ;;
       refresh_token_invalid)
@@ -278,8 +298,12 @@ if [[ -n "$OSC_ACCESS_TOKEN" && -n "$CONFIG_SVC" ]]; then
     config_safe_output=$(printf '%s\n%s' "$config_env_output" "$config_err_output" | grep -v "^export " | tr '\n' ' ') || config_safe_output=""
     echo "[CONFIG] ERROR: Failed to load config from '$CONFIG_SVC' ($config_fail_reason, exit code $config_exit): $config_safe_output" >&2
     if echo "$config_env_output $config_err_output" | grep -qi "expired\|unauthorized\|401"; then
-      echo "[CONFIG] Action required: Your OSC_ACCESS_TOKEN may have expired." >&2
-      echo "[CONFIG] Use the 'refresh-app-config' MCP tool to issue a fresh token." >&2
+      if [ "${runner_refusal_cause:-}" = "invalid" ]; then
+        echo "[CONFIG] Action required: Your OSC_ACCESS_TOKEN was not accepted." >&2
+      else
+        echo "[CONFIG] Action required: Your OSC_ACCESS_TOKEN may have expired." >&2
+      fi
+      echo "[CONFIG] Action required: bind the same parameter store '$CONFIG_SVC' again with the 'update-my-app-config' MCP tool or PATCH /myapps/{appId}/config. A fine-grained access token cannot do this." >&2
     fi
     echo "[CONFIG] Not starting the application without its configuration." >&2
     # Enter the loading server's failed state (/healthz 500 build-failed, / 503)
